@@ -1,4 +1,4 @@
-# Phase-1 stability probes (2026-11-18/19)
+# Phase-1 stability probes (2026-11-18/19, runs 2–3 on 2026-11-24)
 
 Two questions were left open after the relock (`docs/research/locks/2026-11-16-phase1-relock.md`):
 
@@ -73,8 +73,47 @@ All four runs passed. In every multi run, no PLO needed more than one SMART repa
   - PLO5 is a seven-word statement ("สื่อสารข้ามวัฒนธรรมในบริบทธุรกิจไทย-จีน") that no judge flagged.
 - **DeepSeek multi.** Its review loop ran 1335 s, against 784 s for Qwen and about 330 s for GLM in the 2026-11-15 UI run. It stayed inside `plo_review_loop_timeout_seconds` (5400).
 
+## 3. Runs 2 and 3 (2026-11-24)
+
+The designer asked for the lock standard on both models: three passing runs in a row in each mode. The smoke runs above count as run 1.
+
+Runs 2 and 3 used the same setup as run 1:
+- system at `a0c8964` (the tag's system)
+- cache off
+- copy DB
+- one backend per model
+- the two models run in parallel, each interleaving multi and single (`model_runs.py`)
+
+The run-1 programs had been deleted on 2026-11-19, so some program ids were reused. Each run's full dump is in the scratchpad (`runs-<model>/`), and the Excel row notes which id belongs to which run.
+
+| model | mode | run | pass | Needs | PLOs (core) | escalated | most SMART repairs | prompt tokens | wall |
+|---|---|---|---|---|---|---|---|---|---|
+| Qwen 3.8 flash | multi | 1 | yes | 10 | 9 (9) | 0 | 1 | 1.16M | 23 min |
+| Qwen 3.8 flash | multi | 2 | yes | 11 | 7 (7) | 0 | 0 | 1.53M | 29 min |
+| Qwen 3.8 flash | multi | 3 | yes | 13 | 9 (7) | 0 | 0 | 1.27M | 18 min |
+| Qwen 3.8 flash | single | 1 | yes | 6 | 6 (6) | 0 | 0 | 0.84M | 12 min |
+| Qwen 3.8 flash | single | 2 | yes | 6 | 6 (6) | 0 | 0 | 0.75M | 11 min |
+| Qwen 3.8 flash | single | 3 | yes | 6 | 6 (6) | 0 | 0 | 0.99M | 11 min |
+| DeepSeek v4.1 flash | multi | 1 | yes | 13 | 7 (7) | 0 | 1 | 2.14M | 28 min |
+| DeepSeek v4.1 flash | multi | 2 | yes | 12 | 8 (8) | 0 | 1 | 1.38M | 14 min |
+| DeepSeek v4.1 flash | multi | 3 | yes | 10 | 6 (6) | 0 | 0 | 1.43M | 22 min |
+| DeepSeek v4.1 flash | single | 1 | yes | 9 | 9 (8) | 0 | 0 | 1.36M | 7 min |
+| DeepSeek v4.1 flash | single | 2 | yes | 9 | 9 (9) | 0 | 0 | 1.17M | 11 min |
+| DeepSeek v4.1 flash | single | 3 | yes | 9 | 9 (8) | 0 | 0 | 0.96M | 9 min |
+
+All 12 runs passed. Each model and mode passed 3 of 3, the standard the GLM lock was held to. Every single-mode run stopped `finished`, read every evidence item and left no requirement evidence uncited.
+
+**Edge of the band.** Four runs landed exactly on the floor of 6 core PLOs:
+- Qwen single, all three runs. Each had exactly 6 Needs, and only 1–2 of them cite requirement evidence.
+- DeepSeek multi, run 3.
+
+They pass, but they have no margin. For comparison, the GLM lock runs had 6–8 core PLOs in multi and 7–8 in single. A Qwen single run that wrote one Need fewer would be refused at its `Finish` and either try again or, on the last turn, ship below the floor. Phase 2 should watch this.
+
 ## Conclusion
 
 - **Ceiling.** The repair ceiling of 5 behaves as designed with the real model, with enough time margin to spare.
-- **Other models.** The locked system runs end to end on both research models in both modes, with no format failure, no broken trace and no escalation.
-- **Not yet shown.** Each model has one run per mode. The lock standard was three in a row, so stability across runs on M2 and M3 is not yet shown.
+- **Other models.** The locked system passes the lock standard (3 of 3 in a row) on both research models in both modes:
+  - no format failure
+  - no broken trace
+  - no escalation
+- **Reading the results.** The quality notes under section 2 are what phase 2 is there to measure: Bloom labels in single mode, and Qwen single sitting on the core-Need floor. None of them is a structural error.
