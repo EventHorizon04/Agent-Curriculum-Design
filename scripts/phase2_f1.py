@@ -46,6 +46,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -117,44 +118,46 @@ def f1_score(matched: int, n_reference: int, n_draft: int) -> tuple[float, float
     return coverage, precision, f1
 
 
+_MODEL: Any = None
+
+
+def _load_model() -> Any:
+    """Load the pinned BGE-M3 once per process; a 54-run batch reuses it."""
+    global _MODEL
+    if _MODEL is None:
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        from sentence_transformers import SentenceTransformer
+
+        _MODEL = SentenceTransformer(EMBEDDING_MODEL, device="cpu", revision=EMBEDDING_REVISION)
+    return _MODEL
+
+
 def embed(texts: list[str]) -> np.ndarray:
     """Encode with the pinned BGE-M3, offline, on CPU. Imported lazily."""
-    os.environ.setdefault("HF_HUB_OFFLINE", "1")
-    from sentence_transformers import SentenceTransformer
-
-    model = SentenceTransformer(EMBEDDING_MODEL, device="cpu", revision=EMBEDDING_REVISION)
-    return model.encode(texts, normalize_embeddings=True, batch_size=16)
+    return _load_model().encode(texts, normalize_embeddings=True, batch_size=16)
 
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    ap.add_argument("--system", type=Path, required=True, help="run dump JSON with a `plos` list")
-    ap.add_argument("--reference", type=Path, required=True, help="CSV or JSON of original PLOs")
-    ap.add_argument("--threshold", type=float, required=True, help="locked value from ตั้งค่า B7")
-    ap.add_argument("--out", type=Path, required=True, help="output directory")
-    args = ap.parse_args(argv)
-
-    if not 0.0 < args.threshold <= 1.0:
+def score(system: Path, reference: Path, threshold: float, out: Path) -> dict[str, Any]:
+    """Score one run dump against its reference PLOs; write the files, return the row."""
+    if not 0.0 < threshold <= 1.0:
         raise SystemExit("--threshold must be in (0, 1]")
 
-    program_id, drafts = load_system(args.system)
-    refs = load_reference(args.reference)
+    program_id, drafts = load_system(system)
+    refs = load_reference(reference)
 
     texts = [t for _, t in drafts] + [t for _, t in refs]
     vectors = embed(texts)
     sim = vectors[: len(drafts)] @ vectors[len(drafts) :].T
 
-    pairs = match_one_to_one(sim, args.threshold)
+    pairs = match_one_to_one(sim, threshold)
     coverage, precision, f1 = f1_score(len(pairs), len(refs), len(drafts))
 
-    args.out.mkdir(parents=True, exist_ok=True)
-    with (args.out / "matches.csv").open("w", encoding="utf-8-sig", newline="") as f:
+    out.mkdir(parents=True, exist_ok=True)
+    with (out / "matches.csv").open("w", encoding="utf-8-sig", newline="") as f:
         w = csv.writer(f)
         w.writerow(["system_plo_id", "ref_id", "cosine"])
         for i, j, cos in pairs:
@@ -162,9 +165,9 @@ def main(argv: list[str] | None = None) -> int:
 
     row = {
         "program_id": program_id,
-        "system_file": str(args.system),
-        "reference_file": str(args.reference),
-        "threshold": args.threshold,
+        "system_file": str(system),
+        "reference_file": str(reference),
+        "threshold": threshold,
         "embedding": {
             "model": EMBEDDING_MODEL,
             "revision": EMBEDDING_REVISION,
@@ -178,20 +181,32 @@ def main(argv: list[str] | None = None) -> int:
         "coverage": round(coverage, 4),
         "precision": round(precision, 4),
         "f1": round(f1, 4),
-        "hashes": {"system": sha256(args.system), "reference": sha256(args.reference)},
+        "hashes": {"system": sha256(system), "reference": sha256(reference)},
     }
-    (args.out / "row.json").write_text(
-        json.dumps(row, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+    (out / "row.json").write_text(json.dumps(row, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(
         f"program {program_id or '(none)'} | refs {len(refs)} | drafts {len(drafts)}"
-        f" | threshold {args.threshold}"
+        f" | threshold {threshold}"
     )
     print(
         f"matched {len(pairs)} | coverage {coverage:.4f} | precision {precision:.4f} | F1 {f1:.4f}"
     )
-    print(f"wrote {args.out / 'matches.csv'} and {args.out / 'row.json'}")
+    print(f"wrote {out / 'matches.csv'} and {out / 'row.json'}")
+    return row
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("--system", type=Path, required=True, help="run dump JSON with a `plos` list")
+    ap.add_argument("--reference", type=Path, required=True, help="CSV or JSON of original PLOs")
+    ap.add_argument("--threshold", type=float, required=True, help="locked value from ตั้งค่า B7")
+    ap.add_argument("--out", type=Path, required=True, help="output directory")
+    args = ap.parse_args(argv)
+
+    score(args.system, args.reference, args.threshold, args.out)
     return 0
 
 
